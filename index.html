@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Planning de Garde Pharmacies 2026</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+    <div id="root"></div>
+    
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // Icônes SVG
+        const Calendar = () => (
+            <svg className="w-6 h-6 md:w-8 md:h-8 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+        );
+
+        const Info = ({className}) => (
+            <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+        );
+
+        const PharmacySchedule = () => {
+            const [pharmacies, setPharmacies] = useState([]);
+            const [showStats, setShowStats] = useState(false);
+            const [sheetData, setSheetData] = useState([]);
+            const [holidays, setHolidays] = useState([]);
+            const [isLoading, setIsLoading] = useState(true);
+            const [loadError, setLoadError] = useState(null);
+            const [showSuccessPopup, setShowSuccessPopup] = useState(false);
+            const todayRef = useRef(null);
+            
+            const SHEET_ID = '1VfimiIB7TSoxeqlp37XMyBSpgFUyhgVlMy5Rw7cNHV0';
+            const SHEET_NAME = 'Liste_Annuelle';
+            const RANGE_GARDES = 'A2:B400';
+            const RANGE_FERIES = 'D2:E14';
+
+            // Mois actuel par défaut
+            const today = new Date();
+            const [selectedMonth, setSelectedMonth] = useState(today.getMonth());
+            const [selectedPharmacy, setSelectedPharmacy] = useState('all');
+
+            // Date du jour au format YYYY-MM-DD
+            const todayStr = today.getFullYear() + '-' + 
+                            String(today.getMonth() + 1).padStart(2, '0') + '-' + 
+                            String(today.getDate()).padStart(2, '0');
+
+            // Fonction pour normaliser les dates
+            const normalizeDate = (dateStr) => {
+                if (!dateStr) return null;
+                
+                dateStr = dateStr.trim();
+                
+                if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+                    return dateStr;
+                }
+                
+                if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(dateStr)) {
+                    const parts = dateStr.split('/');
+                    const day = parts[0].padStart(2, '0');
+                    const month = parts[1].padStart(2, '0');
+                    const year = parts[2];
+                    return `${year}-${month}-${day}`;
+                }
+                
+                if (/^\d{1,2}-\d{1,2}-\d{4}$/.test(dateStr)) {
+                    const parts = dateStr.split('-');
+                    const day = parts[0].padStart(2, '0');
+                    const month = parts[1].padStart(2, '0');
+                    const year = parts[2];
+                    return `${year}-${month}-${day}`;
+                }
+                
+                if (/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(dateStr)) {
+                    const parts = dateStr.split('/');
+                    const year = parts[0];
+                    const month = parts[1].padStart(2, '0');
+                    const day = parts[2].padStart(2, '0');
+                    return `${year}-${month}-${day}`;
+                }
+                
+                try {
+                    const date = new Date(dateStr);
+                    if (!isNaN(date.getTime())) {
+                        const year = date.getFullYear();
+                        const month = String(date.getMonth() + 1).padStart(2, '0');
+                        const day = String(date.getDate()).padStart(2, '0');
+                        return `${year}-${month}-${day}`;
+                    }
+                } catch (e) {
+                    console.error('Erreur parsing date:', dateStr, e);
+                }
+                
+                return null;
+            };
+
+            const parseCSV = (text) => {
+                const lines = text.split('\n');
+                const result = [];
+                
+                for (let line of lines) {
+                    line = line.trim();
+                    if (!line) continue;
+                    
+                    const matches = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g);
+                    if (!matches || matches.length < 2) continue;
+                    
+                    const dateStr = matches[0].replace(/^"|"$/g, '').trim();
+                    const pharmacy = matches[1].replace(/^"|"$/g, '').trim();
+                    
+                    const normalizedDate = normalizeDate(dateStr);
+                    
+                    if (normalizedDate && pharmacy) {
+                        result.push({
+                            date: normalizedDate,
+                            pharmacy: pharmacy.toUpperCase()
+                        });
+                    }
+                }
+                
+                return result;
+            };
+
+            const parseHolidaysCSV = (text) => {
+                const lines = text.split('\n');
+                const result = [];
+                
+                console.log('🎉 Parsing jours fériés...');
+                
+                for (let line of lines) {
+                    line = line.trim();
+                    if (!line) continue;
+                    
+                    const matches = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g);
+                    if (!matches || matches.length < 2) continue;
+                    
+                    const name = matches[0].replace(/^"|"$/g, '').trim();
+                    const dateStr = matches[1].replace(/^"|"$/g, '').trim();
+                    
+                    const normalizedDate = normalizeDate(dateStr);
+                    
+                    if (normalizedDate && name) {
+                        result.push({
+                            date: normalizedDate,
+                            name: name
+                        });
+                        console.log('  ✅', name, ':', normalizedDate);
+                    }
+                }
+                
+                console.log('🎉 Total jours fériés:', result.length);
+                return result;
+            };
+
+            useEffect(() => {
+                const loadSheetData = async () => {
+                    try {
+                        setIsLoading(true);
+                        setLoadError(null);
+                        
+                        // Charger les gardes
+                        const urlGardes = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${SHEET_NAME}&range=${RANGE_GARDES}`;
+                        console.log('🔄 Chargement gardes depuis:', urlGardes);
+                        
+                        const responseGardes = await fetch(urlGardes);
+                        if (!responseGardes.ok) {
+                            throw new Error(`Erreur HTTP gardes: ${responseGardes.status}`);
+                        }
+                        
+                        const csvGardes = await responseGardes.text();
+                        const dataGardes = parseCSV(csvGardes);
+                        
+                        console.log('✅ Gardes chargées:', dataGardes.length);
+                        
+                        // Charger les jours fériés
+                        const urlFeries = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${SHEET_NAME}&range=${RANGE_FERIES}`;
+                        console.log('🔄 Chargement jours fériés depuis:', urlFeries);
+                        
+                        const responseFeries = await fetch(urlFeries);
+                        if (!responseFeries.ok) {
+                            throw new Error(`Erreur HTTP jours fériés: ${responseFeries.status}`);
+                        }
+                        
+                        const csvFeries = await responseFeries.text();
+                        const dataFeries = parseHolidaysCSV(csvFeries);
+                        
+                        if (dataGardes.length === 0) {
+                            throw new Error('Aucune donnée de garde trouvée');
+                        }
+                        
+                        const uniquePharmacies = [...new Set(dataGardes.map(d => d.pharmacy))].sort();
+                        
+                        setPharmacies(uniquePharmacies);
+                        setSheetData(dataGardes);
+                        setHolidays(dataFeries);
+                        setIsLoading(false);
+                        setShowSuccessPopup(true);
+                        
+                        // Masquer le popup après 15 secondes
+                        setTimeout(() => {
+                            setShowSuccessPopup(false);
+                        }, 15000);
+                        
+                    } catch (error) {
+                        console.error('❌ Erreur chargement:', error);
+                        setLoadError(error.message);
+                        setIsLoading(false);
+                    }
+                };
+                
+                loadSheetData();
+            }, []);
+
+            // Scroll automatique vers aujourd'hui après le chargement
+            useEffect(() => {
+                if (!isLoading && todayRef.current) {
+                    setTimeout(() => {
+                        todayRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 500);
+                }
+            }, [isLoading, selectedMonth, selectedPharmacy]);
+
+            const generateFullSchedule = () => {
+                return sheetData
+                    .map(entry => {
+                        try {
+                            const date = new Date(entry.date + 'T00:00:00');
+                            const dayOfWeek = date.getDay();
+                            const holiday = holidays.find(h => h.date === entry.date);
+                            
+                            return {
+                                date: entry.date,
+                                day: date.getDate(),
+                                month: date.getMonth(),
+                                dayOfWeek: dayOfWeek,
+                                dayName: ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'][dayOfWeek],
+                                pharmacy: entry.pharmacy,
+                                type: holiday ? 'holiday' : (dayOfWeek === 0 || dayOfWeek === 6) ? 'weekend' : 'weekday',
+                                holidayName: holiday ? holiday.name : null,
+                                isToday: entry.date === todayStr
+                            };
+                        } catch (e) {
+                            console.error('Erreur date:', entry.date, e);
+                        }
+                        return null;
+                    })
+                    .filter(entry => entry !== null);
+            };
+
+            const fullSchedule = generateFullSchedule();
+
+            const calculateStats = () => {
+                return pharmacies.map(pharmacy => {
+                    const entries = fullSchedule.filter(s => s.pharmacy === pharmacy);
+                    const weekendCount = entries.filter(s => s.type === 'weekend' || s.type === 'holiday').length;
+                    const weekdayCount = entries.filter(s => s.type === 'weekday').length;
+                    const total = entries.length;
+                    return {
+                        pharmacy,
+                        weekend: weekendCount,
+                        weekday: weekdayCount,
+                        total
+                    };
+                });
+            };
+
+            const stats = calculateStats();
+
+            const monthNames = [
+                'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+                'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
+            ];
+
+            const filteredSchedule = selectedPharmacy === 'all' 
+                ? fullSchedule.filter(s => s.month === selectedMonth)
+                : fullSchedule
+                    .filter(s => s.pharmacy === selectedPharmacy)
+                    .sort((a, b) => {
+                        if (a.month !== b.month) return a.month - b.month;
+                        return a.day - b.day;
+                    });
+
+            // Trouver la garde d'aujourd'hui
+            const todayGuard = fullSchedule.find(entry => entry.isToday);
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-50 p-4 md:p-6">
+                    {isLoading && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                            <div className="bg-white rounded-xl shadow-2xl p-8 text-center">
+                                <div className="animate-spin rounded-full h-16 w-16 border-b-4 border-indigo-600 mx-auto mb-4"></div>
+                                <p className="text-lg text-gray-700">Chargement des données...</p>
+                            </div>
+                        </div>
+                    )}
+
+                    {loadError && (
+                        <div className="fixed top-4 left-4 right-4 md:left-auto md:right-4 md:w-96 bg-red-100 border-2 border-red-400 rounded-lg p-4 shadow-lg z-50">
+                            <div className="flex items-start gap-3">
+                                <span className="text-2xl">⚠️</span>
+                                <div>
+                                    <h3 className="font-bold text-red-800 mb-1">Erreur de chargement</h3>
+                                    <p className="text-sm text-red-700 mb-2">{loadError}</p>
+                                    <button
+                                        onClick={() => window.location.reload()}
+                                        className="mt-2 bg-red-600 text-white px-3 py-1 rounded text-sm hover:bg-red-700"
+                                    >
+                                        Réessayer
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {showSuccessPopup && (
+                        <div className="fixed top-4 right-4 bg-green-100 border-2 border-green-400 rounded-lg p-3 shadow-lg z-40 max-w-xs animate-fade-in">
+                            <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <span className="text-xl">✅</span>
+                                    <div className="text-sm">
+                                        <p className="font-bold text-green-800">Données chargées</p>
+                                        <p className="text-green-700">{sheetData.length} gardes</p>
+                                        <p className="text-green-600 text-xs">{pharmacies.length} pharmacies | {holidays.length} jours fériés</p>
+                                    </div>
+                                </div>
+                                <button 
+                                    onClick={() => setShowSuccessPopup(false)}
+                                    className="text-green-600 hover:text-green-800 font-bold"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="max-w-7xl mx-auto">
+                        <div className="bg-white rounded-xl shadow-lg p-4 md:p-6 mb-6">
+                            <div className="flex flex-wrap items-center gap-3 mb-6">
+                                <Calendar />
+                                <h1 className="text-xl md:text-3xl font-bold text-gray-800">Planning de Garde</h1>
+                                
+                                <button
+                                    onClick={() => setShowStats(!showStats)}
+                                    className="ml-auto px-4 py-2 bg-purple-500 text-white rounded-lg hover:bg-purple-600 transition-colors text-sm"
+                                >
+                                    {showStats ? '📊 Masquer stats' : '📊 Statistiques'}
+                                </button>
+                            </div>
+
+                            {/* Badge Aujourd'hui */}
+                            {todayGuard && (
+                                <div className="bg-gradient-to-r from-green-400 to-emerald-500 rounded-xl p-4 mb-6 shadow-lg">
+                                    <div className="flex items-center justify-between">
+                                        <div>
+                                            <p className="text-white text-sm font-semibold">🗓️ GARDE DU JOUR</p>
+                                            <p className="text-white text-2xl md:text-3xl font-bold mt-1">
+                                                {todayGuard.pharmacy}
+                                            </p>
+                                            <p className="text-green-50 text-sm mt-1">
+                                                {todayGuard.dayName} {todayGuard.day} {monthNames[todayGuard.month]}
+                                                {todayGuard.holidayName && ` - ${todayGuard.holidayName}`}
+                                            </p>
+                                        </div>
+                                        <div className="text-white text-5xl">
+                                            🏥
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="bg-blue-50 border border-blue-300 rounded-lg p-4 mb-6">
+                                <div className="flex items-start gap-3">
+                                    <Info className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                                    <div className="text-sm text-blue-800">
+                                        <strong>Planning en lecture seule :</strong> Les données sont synchronisées avec le Google Sheet. 
+                                        Pour modifier, éditez le Google Sheet puis rechargez cette page.
+                                    </div>
+                                </div>
+                            </div>
+
+                            {showStats && stats.length > 0 && (
+                                <div className="bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg p-4 md:p-6 mb-6">
+                                    <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
+                                        📊 Statistiques Annuelles
+                                    </h2>
+                                    
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full bg-white rounded-lg shadow">
+                                            <thead className="bg-purple-600 text-white">
+                                                <tr>
+                                                    <th className="p-3 text-left font-semibold">Pharmacie</th>
+                                                    <th className="p-3 text-center font-semibold">Week-ends / Fériés</th>
+                                                    <th className="p-3 text-center font-semibold">Jours de Semaine</th>
+                                                    <th className="p-3 text-center font-semibold bg-purple-700">Total</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {stats.map((stat, index) => (
+                                                    <tr key={index} className={index % 2 === 0 ? 'bg-gray-50' : 'bg-white'}>
+                                                        <td className="p-3 font-bold text-indigo-700">{stat.pharmacy}</td>
+                                                        <td className="p-3 text-center">{stat.weekend}</td>
+                                                        <td className="p-3 text-center">{stat.weekday}</td>
+                                                        <td className="p-3 text-center font-bold bg-purple-50">{stat.total}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                            <tfoot className="bg-gray-200 font-bold">
+                                                <tr>
+                                                    <td className="p-3">TOTAL</td>
+                                                    <td className="p-3 text-center">{stats.reduce((sum, s) => sum + s.weekend, 0)}</td>
+                                                    <td className="p-3 text-center">{stats.reduce((sum, s) => sum + s.weekday, 0)}</td>
+                                                    <td className="p-3 text-center bg-gray-300">{stats.reduce((sum, s) => sum + s.total, 0)}</td>
+                                                </tr>
+                                            </tfoot>
+                                        </table>
+                                    </div>
+
+                                    <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+                                        <div className="bg-white rounded-lg p-3 text-center shadow">
+                                            <div className="text-2xl font-bold text-indigo-600">{stats.reduce((sum, s) => sum + s.weekend, 0)}</div>
+                                            <div className="text-xs text-gray-600">Total WE/Fériés</div>
+                                        </div>
+                                        <div className="bg-white rounded-lg p-3 text-center shadow">
+                                            <div className="text-2xl font-bold text-blue-600">{stats.reduce((sum, s) => sum + s.weekday, 0)}</div>
+                                            <div className="text-xs text-gray-600">Total Semaine</div>
+                                        </div>
+                                        <div className="bg-white rounded-lg p-3 text-center shadow">
+                                            <div className="text-2xl font-bold text-purple-600">{stats.reduce((sum, s) => sum + s.total, 0)}</div>
+                                            <div className="text-xs text-gray-600">Total Gardes</div>
+                                        </div>
+                                        <div className="bg-white rounded-lg p-3 text-center shadow">
+                                            <div className="text-2xl font-bold text-green-600">{pharmacies.length > 0 ? Math.round(stats.reduce((sum, s) => sum + s.total, 0) / pharmacies.length) : 0}</div>
+                                            <div className="text-xs text-gray-600">Moyenne/Pharmacie</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="space-y-4 mb-6">
+                                <div className="grid md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">Vue</label>
+                                        <select 
+                                            value={selectedPharmacy}
+                                            onChange={(e) => setSelectedPharmacy(e.target.value)}
+                                            className="w-full p-2 md:p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm md:text-base bg-white"
+                                            disabled={pharmacies.length === 0}
+                                        >
+                                            <option value="all">📋 Toutes les pharmacies</option>
+                                            {pharmacies.map(p => (
+                                                <option key={p} value={p}>🏥 Ma pharmacie: {p}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    
+                                    {selectedPharmacy === 'all' && (
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-2">Mois</label>
+                                            <select 
+                                                value={selectedMonth}
+                                                onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                                                className="w-full p-2 md:p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm md:text-base bg-white"
+                                            >
+                                                {monthNames.map((month, index) => (
+                                                    <option key={index} value={index}>{month}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="bg-gray-50 rounded-lg p-3 md:p-4 mb-6">
+                                <h2 className="text-lg md:text-xl font-semibold text-gray-800 mb-4">
+                                    {selectedPharmacy === 'all' 
+                                        ? monthNames[selectedMonth]
+                                        : 'Mes gardes - ' + selectedPharmacy
+                                    }
+                                </h2>
+                                
+                                {filteredSchedule.length === 0 && (
+                                    <div className="text-center py-8 text-gray-500">
+                                        <p>Aucune garde trouvée</p>
+                                    </div>
+                                )}
+                                
+                                <div className="grid gap-2">
+                                    {filteredSchedule.map((entry, index) => {
+                                        const isMyPharmacy = selectedPharmacy !== 'all';
+                                        const isToday = entry.isToday;
+                                        const isSaturday = entry.dayOfWeek === 6;
+                                        const isSunday = entry.dayOfWeek === 0;
+                                        
+                                        return (
+                                            <div 
+                                                key={index}
+                                                ref={isToday ? todayRef : null}
+                                                className={'p-3 rounded-lg flex justify-between items-center text-sm md:text-base transition-all ' + 
+                                                    (isToday
+                                                        ? 'bg-green-50 border-4 border-green-500 shadow-lg scale-105'
+                                                        : entry.type === 'holiday' 
+                                                        ? 'bg-red-100 border-2 border-red-300' 
+                                                        : isSunday
+                                                        ? 'bg-blue-100 border-2 border-blue-300'
+                                                        : isSaturday
+                                                        ? 'bg-indigo-100 border-2 border-indigo-300'
+                                                        : 'bg-white border border-gray-200')
+                                                }
+                                            >
+                                                <div className="flex items-center gap-2 md:gap-3">
+                                                    {isToday && (
+                                                        <span className="bg-green-500 text-white text-xs font-bold px-2 py-1 rounded">
+                                                            AUJOURD'HUI
+                                                        </span>
+                                                    )}
+                                                    {isMyPharmacy && (
+                                                        <span className="text-gray-500 text-xs">
+                                                            {monthNames[entry.month].substring(0, 3)}
+                                                        </span>
+                                                    )}
+                                                    <span className={'font-semibold w-8 md:w-12 ' + 
+                                                        (isSunday ? 'text-blue-700' : isSaturday ? 'text-indigo-700' : 'text-gray-700')}>
+                                                        {entry.dayName}
+                                                    </span>
+                                                    <span className="text-gray-600 w-6 md:w-8">
+                                                        {entry.day}
+                                                    </span>
+                                                    {entry.holidayName && (
+                                                        <span className="text-red-700 font-medium text-xs md:text-sm">
+                                                            {entry.holidayName}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <span className={'font-bold text-sm md:text-lg ' + 
+                                                    (isToday ? 'text-green-700' : 
+                                                     isSunday ? 'text-blue-700' : 
+                                                     isSaturday ? 'text-indigo-700' : 
+                                                     'text-gray-800')}>
+                                                    {entry.pharmacy}
+                                                </span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        ReactDOM.render(<PharmacySchedule />, document.getElementById('root'));
+    </script>
+</body>
+</html>
